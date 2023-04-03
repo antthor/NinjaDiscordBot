@@ -1,0 +1,2 @@
+# NinjaDiscordBot
+ Ninja Discord Bot
