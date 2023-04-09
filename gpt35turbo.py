@@ -81,14 +81,17 @@ async def on_message(message):
 
         if last_response:
             response = last_response.strip()
-            print(f"Sending response...")
+            print(f"Response sent.")
         else:
             response = "There was an error fetching the response from the server."
             print(f"Error: {response}")
 
-        await message.channel.send(response)
+        # Create an embed with the bot's response
+        embed = discord.Embed(description=response, color=discord.Color.red())
+        await message.channel.send(embed=embed)
 
     await bot.process_commands(message)
+
 
 @bot.command(name="clear_history", brief="Clear the conversation history for this channel.")
 # @commands.has_permissions(manage_messages=True)
