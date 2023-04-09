@@ -3,6 +3,8 @@ from discord.ext import commands
 import os
 import openai
 import asyncio
+import json
+import argparse
 
 from dotenv import load_dotenv
 
@@ -21,15 +23,28 @@ openai.api_key = openai_api_key
 
 channel_message_history = {}
 
+# Load configuration from JSON file
+with open("config.json") as config_file:
+    config = json.load(config_file)
+
+# Parse command-line arguments
+parser = argparse.ArgumentParser(description="Discord bot using OpenAI API")
+parser.add_argument("--model", help="OpenAI model to use (default: read from config file)")
+args = parser.parse_args()
+
+# Override model value in config if provided as command-line argument
+if args.model:
+    config["openai"]["model"] = args.model
+
 async def send_openai_request(prompt):
     try:
         response = await asyncio.to_thread(lambda: openai.ChatCompletion.create(
-            model="gpt-3.5-turbo",
+            model=config["openai"]["model"],
             messages=prompt,
-            max_tokens=1024,
+            max_tokens=config["openai"]["max_tokens"],
             n=1,
             stop=None,
-            temperature=0.7,
+            temperature=config["openai"]["temperature"],
         ))
         return response.choices[0].message['content']
     except Exception as e:
@@ -66,10 +81,10 @@ async def on_message(message):
 
         if last_response:
             response = last_response.strip()
+            print(f"Sending response...")
         else:
             response = "There was an error fetching the response from the server."
-
-        print(f"Sending a response")
+            print(f"Error: {response}")
 
         await message.channel.send(response)
 
