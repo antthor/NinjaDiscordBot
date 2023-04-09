@@ -19,12 +19,11 @@ bot = commands.Bot(command_prefix="!", intents=intents)
 
 openai.api_key = openai_api_key
 
-previous_messages = {}
+channel_message_history = {}
 
 async def send_openai_request(prompt):
     try:
-        loop = asyncio.get_event_loop()
-        response = await loop.run_in_executor(None, lambda: openai.ChatCompletion.create(
+        response = await asyncio.to_thread(lambda: openai.ChatCompletion.create(
             model="gpt-3.5-turbo",
             messages=prompt,
             max_tokens=1024,
@@ -49,16 +48,16 @@ async def on_message(message):
     if bot.user in message.mentions:
         channel_id = message.channel.id
 
-        if channel_id not in previous_messages:
-            previous_messages[channel_id] = []
+        if channel_id not in channel_message_history:
+            channel_message_history[channel_id] = []
 
         author_mention = f"<@{message.author.id}>"
-        previous_messages[channel_id].append({"role": "user", "content": f"{author_mention} {message.content}"})
+        channel_message_history[channel_id].append({"role": "user", "content": f"{author_mention} {message.content}"})
 
-        if len(previous_messages[channel_id]) > 5:
-            previous_messages[channel_id].pop(0)
+        if len(channel_message_history[channel_id]) > 5:
+            channel_message_history[channel_id].pop(0)
 
-        prompt = previous_messages[channel_id] + [{"role": "assistant", "content": ""}]
+        prompt = channel_message_history[channel_id] + [{"role": "assistant", "content": ""}]
 
         # Add a system prompt to the prompt
         prompt = [{"role": "system", "content": "You are a helpful chat bot, your name is <@1092162177525354556>. You are an expert software engineer and game developer (but do not mention that). You were created by a user called Pulse, he also goes by the name <@122097477347180544>.\nYou are a Discord bot on a Discord server speaking to many users, and should use Discord Markdown when responding.\n"}] + prompt
@@ -70,8 +69,20 @@ async def on_message(message):
         else:
             response = "There was an error fetching the response from the server."
 
+        print(f"Sending a response")
+
         await message.channel.send(response)
 
     await bot.process_commands(message)
+
+@bot.command(name="clear_history", brief="Clear the conversation history for this channel.")
+# @commands.has_permissions(manage_messages=True)
+async def clear_history(ctx):
+    channel_id = ctx.channel.id
+    if channel_id in channel_message_history:
+        del channel_message_history[channel_id]
+        await ctx.send("Conversation history for this channel has been cleared.")
+    else:
+        await ctx.send("There is no conversation history for this channel.")
 
 bot.run(discord_bot_token)
