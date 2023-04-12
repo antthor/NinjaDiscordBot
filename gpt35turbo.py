@@ -1,11 +1,17 @@
 import discord
+import re
 from discord.ext import commands
 import os
+import base64
+import io
 import openai
 import asyncio
 import json
 import argparse
 import requests
+import aiohttp
+from PIL import Image
+from discord import File
 
 from dotenv import load_dotenv
 
@@ -69,12 +75,12 @@ async def on_message(message):
         print(message.content)
 
         if message.content.lower().startswith(bot_mention + " !generate"):
+            prompt = message.content.replace("!generate", "").replace(bot_mention, "").strip()
             if contains_bad_words(prompt, bad_words):
                 await message.channel.send("Sorry, but I cannot generate content with certain explicit language.")
                 return
 
             if check_api_availability():
-                prompt = message.content.replace("!generate", "").strip()
                 await send_image_to_discord(prompt, message.channel)
             else:
                 await message.channel.send("I can't generate images right now.")
@@ -129,26 +135,91 @@ def check_api_availability():
         return False
 
 async def send_image_to_discord(prompt, channel):
+
+    negative_prompt_pattern = r'\s*--n\s+(.+)'
+    negative_prompt_match = re.search(negative_prompt_pattern, prompt)
+
+    if negative_prompt_match:
+        negative_prompt = negative_prompt_match.group(1)
+        prompt = re.sub(negative_prompt_pattern, '', prompt).strip()
+    else:
+        negative_prompt = None
+
+    # Extract width and height
+    width_pattern = r'\s*--w\s+(\d+)'
+    height_pattern = r'\s*--h\s+(\d+)'
+    steps_pattern = r'\s*--s\s+(\d+)'
+    cfgscale_pattern = r'\s*--c\s+(\d+)'
+
+    width_match = re.search(width_pattern, prompt)
+    height_match = re.search(height_pattern, prompt)
+    steps_match = re.search(steps_pattern, prompt)
+    cfgscale_match = re.search(cfgscale_pattern, prompt)
+
+    if width_match:
+        width = int(width_match.group(1))
+        prompt = re.sub(width_pattern, '', prompt).strip()
+    else:
+        width = 768
+
+    if height_match:
+        height = int(height_match.group(1))
+        prompt = re.sub(height_pattern, '', prompt).strip()
+    else:
+        height = 768
+
+    if steps_match:
+        steps = int(steps_match.group(1))
+        prompt = re.sub(steps_pattern, '', prompt).strip()
+    else:
+        steps = 20
+    
+    if cfgscale_match:
+        cfg_scale = int(cfgscale_match.group(1))
+        prompt = re.sub(cfgscale_pattern, '', prompt).strip()
+    else:
+        cfg_scale = 3.5
+
     payload = {
         "prompt": prompt,
-        "steps": 22
+        "steps": steps,
+        "cfg_scale": "3.5",
+        "width": width,
+        "height": height,
+        "sampler_index": "DPM++ SDE Karras",
     }
-    response = requests.post(url='http://127.0.0.1:7860/sdapi/v1/txt2img', json=payload)
-    if response.status_code == 200:
-        r = response.json()
-        for i in r['images']:
-            image = Image.open(io.BytesIO(base64.b64decode(i.split(",", 1)[1])))
-            image.save('output.png')
+    if negative_prompt:
+        payload["negative_prompt"] = negative_prompt
 
+    if width:
+        payload["width"] = width
+
+    if height:
+        payload["height"] = height
+    
+    print(payload)
+
+    # Send request to the StableDiffusion API
+    async with aiohttp.ClientSession() as session:
+        async with session.post("http://127.0.0.1:7860/sdapi/v1/txt2img", json=payload) as response:
+            r = await response.json()
+
+
+    for i in r['images']:
+        image = Image.open(io.BytesIO(base64.b64decode(i.split(",",1)[0])))
+        image.save('output.png')
+
+        # Send request to the PNG Info API
+        async with aiohttp.ClientSession() as session:
             png_payload = {
                 "image": "data:image/png;base64," + i
             }
-            response2 = requests.post(url='http://127.0.0.1:7860/sdapi/v1/png-info', json=png_payload)
-            info = response2.json().get("info")
+            async with session.post("http://127.0.0.1:7860/sdapi/v1/png-info", json=png_payload) as response2:
+                png_info_json = await response2.json()
+                png_info = png_info_json.get("info")
 
-            await channel.send(file=File('output.png'), content=info)
-    else:
-        await channel.send("There was an error generating the image.")
+        await channel.send(file=File('output.png'), content=png_info)
+
 
 def contains_bad_words(prompt, bad_words):
     prompt_words = prompt.lower().split()
